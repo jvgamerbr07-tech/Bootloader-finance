@@ -30,6 +30,7 @@ java -cp target/classes br.com.bootloader.BootloaderFinance
 - Senhas protegidas com hash PBKDF2 e salt individual.
 - Histórico de simulações separado por usuário.
 - Calculadora de impacto estimado de contratação e demissão, incluindo folha, encargos, ganhos mensais e custo pontual.
+- Gestão de estoque por conta: cadastro, edição e exclusão de produtos, entradas e saídas, estoque mínimo e resumo de unidades e valor.
 - Dashboard com saldo projetado, rentabilidade, prazo e juros acumulados.
 - Simulador com investimento inicial, aporte mensal, taxa mensal, prazo e inflação.
 - Cenários personalizado, conservador e otimista.

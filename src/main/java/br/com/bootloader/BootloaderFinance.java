@@ -29,6 +29,7 @@ public class BootloaderFinance extends JFrame {
     private final NumberFormat currency = NumberFormat.getCurrencyInstance(new Locale("pt", "BR"));
     private final List<Simulation> history = new ArrayList<>();
     private final SimulationDatabase database = new SimulationDatabase();
+    private final InventoryDatabase inventoryDatabase = new InventoryDatabase();
     private final UserDatabase userDatabase;
     private final AuthUser user;
 
@@ -44,6 +45,9 @@ public class BootloaderFinance extends JFrame {
     private JLabel staffingMonthlyResult, staffingYearResult;
     private ProjectionChart projectionChart, dashboardChart;
     private DefaultTableModel historyModel;
+    private DefaultTableModel inventoryModel;
+    private JTable inventoryTable;
+    private JLabel inventoryProductCount, inventoryUnitCount, inventoryValue, inventoryLowStock;
 
     public BootloaderFinance(AuthUser user, UserDatabase userDatabase) {
         super("Bootloader Finance | Simulador financeiro — " + user.username);
@@ -61,11 +65,13 @@ public class BootloaderFinance extends JFrame {
         content.add(createDashboard(), "dashboard");
         content.add(createSimulator(), "simulator");
         content.add(createStaffingCalculator(), "staffing");
+        content.add(createInventory(), "inventory");
         content.add(createHistory(), "history");
         content.add(createSettings(), "settings");
         add(content, BorderLayout.CENTER);
 
         loadHistory();
+        loadInventory();
         showPage("dashboard");
     }
 
@@ -96,6 +102,7 @@ public class BootloaderFinance extends JFrame {
         addNavButton(side, "▦   Dashboard", "dashboard");
         addNavButton(side, "◈   Simulador", "simulator");
         addNavButton(side, "♙   Equipe / RH", "staffing");
+        addNavButton(side, "▣   Estoque", "inventory");
         addNavButton(side, "▤   Histórico", "history");
         addNavButton(side, "⚙   Configurações", "settings");
 
@@ -465,6 +472,229 @@ public class BootloaderFinance extends JFrame {
         } catch (IllegalArgumentException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Não foi possível calcular",
                     JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private JPanel createInventory() {
+        JPanel page = pageBase("Gestão / Estoque", "Controle seus produtos.",
+                "Acompanhe quantidades, valores e produtos que precisam de reposição.");
+        JPanel body = new JPanel(new BorderLayout(0, 14));
+        body.setOpaque(false);
+
+        JPanel metrics = new JPanel(new GridLayout(1, 4, 10, 0));
+        metrics.setOpaque(false);
+        inventoryProductCount = new JLabel("0");
+        inventoryUnitCount = new JLabel("0");
+        inventoryValue = new JLabel(currency.format(0));
+        inventoryLowStock = new JLabel("0");
+        metrics.add(metricCard("PRODUTOS CADASTRADOS", inventoryProductCount, "Itens diferentes"));
+        metrics.add(metricCard("UNIDADES EM ESTOQUE", inventoryUnitCount, "Volume total disponível"));
+        metrics.add(metricCard("VALOR DO ESTOQUE", inventoryValue, "Quantidade × valor unitário"));
+        metrics.add(metricCard("ESTOQUE BAIXO", inventoryLowStock, "No mínimo definido ou abaixo"));
+
+        JPanel card = whiteCard();
+        card.setLayout(new BorderLayout(0, 12));
+        card.add(sectionTitle("Produtos", "Cadastre itens e registre movimentações de entrada e saída."), BorderLayout.NORTH);
+        inventoryModel = new DefaultTableModel(
+                new Object[]{"ID", "Produto", "Categoria", "Quantidade", "Mínimo", "Valor unitário", "Situação"}, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+        inventoryTable = new JTable(inventoryModel);
+        inventoryTable.setRowHeight(32);
+        inventoryTable.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        inventoryTable.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 11));
+        inventoryTable.getTableHeader().setBackground(new Color(240, 245, 242));
+        inventoryTable.setGridColor(new Color(232, 238, 234));
+        inventoryTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        inventoryTable.getColumnModel().getColumn(0).setMinWidth(0);
+        inventoryTable.getColumnModel().getColumn(0).setMaxWidth(0);
+        inventoryTable.getColumnModel().getColumn(0).setPreferredWidth(0);
+        card.add(new JScrollPane(inventoryTable), BorderLayout.CENTER);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        actions.setOpaque(false);
+        JButton add = secondaryButton("Novo produto");
+        add.addActionListener(e -> showInventoryProductDialog(null));
+        JButton edit = secondaryButton("Editar");
+        edit.addActionListener(e -> editSelectedInventoryProduct());
+        JButton stockIn = secondaryButton("Entrada +");
+        stockIn.addActionListener(e -> adjustSelectedInventory(true));
+        JButton stockOut = secondaryButton("Saída −");
+        stockOut.addActionListener(e -> adjustSelectedInventory(false));
+        JButton remove = secondaryButton("Excluir");
+        remove.addActionListener(e -> deleteSelectedInventoryProduct());
+        actions.add(add);
+        actions.add(edit);
+        actions.add(stockIn);
+        actions.add(stockOut);
+        actions.add(remove);
+        card.add(actions, BorderLayout.SOUTH);
+
+        body.add(metrics, BorderLayout.NORTH);
+        body.add(card, BorderLayout.CENTER);
+        page.add(body, BorderLayout.CENTER);
+        return page;
+    }
+
+    private void showInventoryProductDialog(InventoryProduct product) {
+        JTextField name = new JTextField(product == null ? "" : product.name);
+        JTextField category = new JTextField(product == null ? "" : product.category);
+        JSpinner quantity = new JSpinner(new SpinnerNumberModel(
+                product == null ? 0 : product.quantity, 0, 1_000_000_000, 1));
+        JSpinner minimum = new JSpinner(new SpinnerNumberModel(
+                product == null ? 0 : product.minimumQuantity, 0, 1_000_000_000, 1));
+        JTextField unitPrice = new JTextField(product == null ? "0" : Double.toString(product.unitPrice));
+        JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
+        form.add(new JLabel("Nome do produto"));
+        form.add(name);
+        form.add(new JLabel("Categoria"));
+        form.add(category);
+        form.add(new JLabel("Quantidade atual"));
+        form.add(quantity);
+        form.add(new JLabel("Estoque mínimo"));
+        form.add(minimum);
+        form.add(new JLabel("Valor unitário (R$)"));
+        form.add(unitPrice);
+
+        int option = JOptionPane.showConfirmDialog(this, form,
+                product == null ? "Cadastrar produto" : "Editar produto",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (option != JOptionPane.OK_OPTION) {
+            return;
+        }
+        try {
+            String productName = name.getText().trim();
+            String productCategory = category.getText().trim();
+            int currentQuantity = (Integer) quantity.getValue();
+            int minimumQuantity = (Integer) minimum.getValue();
+            double price = parseNumber(unitPrice.getText());
+            if (productName.isEmpty()) {
+                throw new IllegalArgumentException("Informe o nome do produto.");
+            }
+            if (!Double.isFinite(price) || price < 0 || !Double.isFinite(price * currentQuantity)) {
+                throw new IllegalArgumentException("Informe um valor unitário válido e não negativo.");
+            }
+
+            InventoryProduct saved = new InventoryProduct(product == null ? 0 : product.id, productName,
+                    productCategory.isEmpty() ? "Sem categoria" : productCategory,
+                    currentQuantity, minimumQuantity, price);
+            if (product == null) {
+                inventoryDatabase.insert(saved, user.id);
+            } else {
+                inventoryDatabase.update(saved, user.id);
+            }
+            loadInventory();
+        } catch (NumberFormatException ex) {
+            JOptionPane.showMessageDialog(this, "Informe um valor unitário numérico válido.",
+                    "Dados inválidos", JOptionPane.WARNING_MESSAGE);
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Dados inválidos", JOptionPane.WARNING_MESSAGE);
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível salvar o produto", ex);
+        }
+    }
+
+    private void editSelectedInventoryProduct() {
+        int row = inventoryTable.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Selecione um produto para editar.",
+                    "Nenhum produto selecionado", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int modelRow = inventoryTable.convertRowIndexToModel(row);
+        InventoryProduct product = new InventoryProduct(
+                ((Number) inventoryModel.getValueAt(modelRow, 0)).longValue(),
+                (String) inventoryModel.getValueAt(modelRow, 1),
+                (String) inventoryModel.getValueAt(modelRow, 2),
+                ((Number) inventoryModel.getValueAt(modelRow, 3)).intValue(),
+                ((Number) inventoryModel.getValueAt(modelRow, 4)).intValue(),
+                ((Number) inventoryModel.getValueAt(modelRow, 5)).doubleValue());
+        showInventoryProductDialog(product);
+    }
+
+    private void adjustSelectedInventory(boolean stockIn) {
+        int row = inventoryTable.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Selecione um produto para movimentar o estoque.",
+                    "Nenhum produto selecionado", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int modelRow = inventoryTable.convertRowIndexToModel(row);
+        long productId = ((Number) inventoryModel.getValueAt(modelRow, 0)).longValue();
+        String productName = (String) inventoryModel.getValueAt(modelRow, 1);
+        JSpinner amount = new JSpinner(new SpinnerNumberModel(1, 1, 1_000_000_000, 1));
+        JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
+        form.add(new JLabel("Produto"));
+        form.add(new JLabel(productName));
+        form.add(new JLabel("Quantidade"));
+        form.add(amount);
+        int option = JOptionPane.showConfirmDialog(this, form,
+                stockIn ? "Entrada de estoque" : "Saída de estoque",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (option != JOptionPane.OK_OPTION) {
+            return;
+        }
+        int change = (Integer) amount.getValue() * (stockIn ? 1 : -1);
+        try {
+            if (!inventoryDatabase.adjustQuantity(productId, user.id, change)) {
+                JOptionPane.showMessageDialog(this,
+                        "A movimentação deve manter o estoque entre zero e 1.000.000.000 unidades.",
+                        "Quantidade inválida", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            loadInventory();
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível movimentar o estoque", ex);
+        }
+    }
+
+    private void deleteSelectedInventoryProduct() {
+        int row = inventoryTable.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Selecione um produto para excluir.",
+                    "Nenhum produto selecionado", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int modelRow = inventoryTable.convertRowIndexToModel(row);
+        long productId = ((Number) inventoryModel.getValueAt(modelRow, 0)).longValue();
+        String productName = (String) inventoryModel.getValueAt(modelRow, 1);
+        int option = JOptionPane.showConfirmDialog(this,
+                "Deseja excluir o produto \"" + productName + "\"?",
+                "Excluir produto", JOptionPane.YES_NO_OPTION);
+        if (option != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            inventoryDatabase.delete(productId, user.id);
+            loadInventory();
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível excluir o produto", ex);
+        }
+    }
+
+    private void loadInventory() {
+        try {
+            List<InventoryProduct> products = inventoryDatabase.findAll(user.id);
+            inventoryModel.setRowCount(0);
+            long totalUnits = 0;
+            double totalValue = 0;
+            int lowStockCount = 0;
+            for (InventoryProduct product : products) {
+                boolean lowStock = product.quantity <= product.minimumQuantity;
+                totalUnits += product.quantity;
+                totalValue += product.quantity * product.unitPrice;
+                if (lowStock) {
+                    lowStockCount++;
+                }
+                inventoryModel.addRow(new Object[]{product.id, product.name, product.category, product.quantity,
+                        product.minimumQuantity, product.unitPrice, lowStock ? "Repor" : "Disponível"});
+            }
+            inventoryProductCount.setText(Integer.toString(products.size()));
+            inventoryUnitCount.setText(Long.toString(totalUnits));
+            inventoryValue.setText(currency.format(totalValue));
+            inventoryLowStock.setText(Integer.toString(lowStockCount));
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível carregar o estoque", ex);
         }
     }
 
@@ -1076,6 +1306,141 @@ public class BootloaderFinance extends JFrame {
             this.rate = rate; this.inflation = inflation; this.months = months; this.invested = invested;
             this.balance = balance; this.interest = interest; this.realBalance = realBalance;
             this.totalReturn = totalReturn; this.balances = balances; this.investments = investments;
+        }
+    }
+
+    private static class InventoryProduct {
+        final long id;
+        final String name;
+        final String category;
+        final int quantity;
+        final int minimumQuantity;
+        final double unitPrice;
+
+        InventoryProduct(long id, String name, String category, int quantity, int minimumQuantity, double unitPrice) {
+            this.id = id;
+            this.name = name;
+            this.category = category;
+            this.quantity = quantity;
+            this.minimumQuantity = minimumQuantity;
+            this.unitPrice = unitPrice;
+        }
+    }
+
+    private static class InventoryDatabase {
+        private static final String URL = "jdbc:sqlite:bootloader-finance.db";
+        private SQLException initializationError;
+
+        InventoryDatabase() {
+            try (Connection connection = DriverManager.getConnection(URL);
+                 Statement statement = connection.createStatement()) {
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS inventory_products (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, owner_user_id INTEGER NOT NULL, " +
+                        "name TEXT NOT NULL, category TEXT NOT NULL, quantity INTEGER NOT NULL, " +
+                        "minimum_quantity INTEGER NOT NULL, unit_price REAL NOT NULL)");
+                statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_inventory_owner " +
+                        "ON inventory_products(owner_user_id)");
+            } catch (SQLException ex) {
+                initializationError = ex;
+            }
+        }
+
+        private Connection connect() throws SQLException {
+            if (initializationError != null) {
+                throw initializationError;
+            }
+            return DriverManager.getConnection(URL);
+        }
+
+        void insert(InventoryProduct product, long userId) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "INSERT INTO inventory_products " +
+                         "(owner_user_id, name, category, quantity, minimum_quantity, unit_price) " +
+                         "VALUES (?, ?, ?, ?, ?, ?)")) {
+                statement.setLong(1, userId);
+                statement.setString(2, product.name);
+                statement.setString(3, product.category);
+                statement.setInt(4, product.quantity);
+                statement.setInt(5, product.minimumQuantity);
+                statement.setDouble(6, product.unitPrice);
+                statement.executeUpdate();
+            }
+        }
+
+        void update(InventoryProduct product, long userId) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "UPDATE inventory_products SET name = ?, category = ?, quantity = ?, " +
+                         "minimum_quantity = ?, unit_price = ? WHERE id = ? AND owner_user_id = ?")) {
+                statement.setString(1, product.name);
+                statement.setString(2, product.category);
+                statement.setInt(3, product.quantity);
+                statement.setInt(4, product.minimumQuantity);
+                statement.setDouble(5, product.unitPrice);
+                statement.setLong(6, product.id);
+                statement.setLong(7, userId);
+                if (statement.executeUpdate() != 1) {
+                    throw new SQLException("O produto não existe ou não pertence a esta conta.");
+                }
+            }
+        }
+
+        boolean adjustQuantity(long productId, long userId, int change) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "UPDATE inventory_products SET quantity = quantity + ? " +
+                         "WHERE id = ? AND owner_user_id = ? AND quantity + ? BETWEEN 0 AND 1000000000")) {
+                statement.setInt(1, change);
+                statement.setLong(2, productId);
+                statement.setLong(3, userId);
+                statement.setInt(4, change);
+                if (statement.executeUpdate() == 1) {
+                    return true;
+                }
+            }
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT 1 FROM inventory_products WHERE id = ? AND owner_user_id = ?")) {
+                statement.setLong(1, productId);
+                statement.setLong(2, userId);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) {
+                        throw new SQLException("O produto não existe ou não pertence a esta conta.");
+                    }
+                }
+            }
+            return false;
+        }
+
+        void delete(long productId, long userId) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "DELETE FROM inventory_products WHERE id = ? AND owner_user_id = ?")) {
+                statement.setLong(1, productId);
+                statement.setLong(2, userId);
+                if (statement.executeUpdate() != 1) {
+                    throw new SQLException("O produto não existe ou não pertence a esta conta.");
+                }
+            }
+        }
+
+        List<InventoryProduct> findAll(long userId) throws SQLException {
+            List<InventoryProduct> products = new ArrayList<>();
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT id, name, category, quantity, minimum_quantity, unit_price " +
+                         "FROM inventory_products WHERE owner_user_id = ? ORDER BY name COLLATE NOCASE, id")) {
+                statement.setLong(1, userId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        products.add(new InventoryProduct(rows.getLong("id"), rows.getString("name"),
+                                rows.getString("category"), rows.getInt("quantity"),
+                                rows.getInt("minimum_quantity"), rows.getDouble("unit_price")));
+                    }
+                }
+            }
+            return products;
         }
     }
 
