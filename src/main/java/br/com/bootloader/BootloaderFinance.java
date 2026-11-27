@@ -7,6 +7,10 @@ import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.sql.*;
+import java.security.*;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.text.NumberFormat;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -24,6 +28,9 @@ public class BootloaderFinance extends JFrame {
     private final JPanel content = new JPanel(cardLayout);
     private final NumberFormat currency = NumberFormat.getCurrencyInstance(new Locale("pt", "BR"));
     private final List<Simulation> history = new ArrayList<>();
+    private final SimulationDatabase database = new SimulationDatabase();
+    private final UserDatabase userDatabase;
+    private final AuthUser user;
 
     private JTextField initialField, monthlyField, rateField, monthsField, inflationField;
     private JComboBox<String> scenarioBox;
@@ -32,8 +39,10 @@ public class BootloaderFinance extends JFrame {
     private ProjectionChart projectionChart, dashboardChart;
     private DefaultTableModel historyModel;
 
-    public BootloaderFinance() {
-        super("Bootloader Finance | Simulador financeiro");
+    public BootloaderFinance(AuthUser user, UserDatabase userDatabase) {
+        super("Bootloader Finance | Simulador financeiro — " + user.username);
+        this.user = user;
+        this.userDatabase = userDatabase;
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(1120, 720));
         setSize(1440, 900);
@@ -49,6 +58,7 @@ public class BootloaderFinance extends JFrame {
         content.add(createSettings(), "settings");
         add(content, BorderLayout.CENTER);
 
+        loadHistory();
         showPage("dashboard");
     }
 
@@ -349,12 +359,21 @@ public class BootloaderFinance extends JFrame {
         table.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 11));
         table.getTableHeader().setBackground(new Color(240, 245, 242));
         table.setGridColor(new Color(232, 238, 234));
-        card.add(sectionTitle("Simulações salvas", "Os dados ficam disponíveis enquanto o aplicativo estiver aberto."), BorderLayout.NORTH);
+        card.add(sectionTitle("Simulações salvas", "Os dados ficam armazenados no banco SQLite local."), BorderLayout.NORTH);
         card.add(new JScrollPane(table), BorderLayout.CENTER);
         JButton clear = secondaryButton("Limpar histórico");
         clear.addActionListener(e -> {
-            history.clear();
-            historyModel.setRowCount(0);
+            int option = JOptionPane.showConfirmDialog(this, "Deseja apagar todas as simulações salvas?",
+                    "Limpar histórico", JOptionPane.YES_NO_OPTION);
+            if (option == JOptionPane.YES_OPTION) {
+                try {
+                    database.clear(user.id);
+                    history.clear();
+                    historyModel.setRowCount(0);
+                } catch (SQLException ex) {
+                    showDatabaseError("não foi possível limpar", ex);
+                }
+            }
         });
         JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         footer.setOpaque(false);
@@ -375,7 +394,20 @@ public class BootloaderFinance extends JFrame {
         addInfo(card, "Inflação", "A inflação informada é aplicada de forma composta para estimar o poder de compra futuro.");
         addInfo(card, "Cenários", "Conservador reduz a taxa mensal em 20%; otimista aumenta a taxa em 20%.");
         addInfo(card, "Privacidade", "O aplicativo não acessa contas bancárias nem envia seus dados para a internet.");
+        addInfo(card, "Armazenamento", "O histórico é salvo localmente no banco SQLite bootloader-finance.db.");
         addInfo(card, "Limitação", "As projeções são estimativas e não representam garantia de rentabilidade.");
+        card.add(Box.createVerticalStrut(8));
+        JButton logout = secondaryButton("Sair da conta");
+        logout.setAlignmentX(Component.LEFT_ALIGNMENT);
+        logout.addActionListener(e -> {
+            int option = JOptionPane.showConfirmDialog(this, "Deseja sair da conta?",
+                    "Sair da conta", JOptionPane.YES_NO_OPTION);
+            if (option == JOptionPane.YES_OPTION) {
+                dispose();
+                showLogin(userDatabase);
+            }
+        });
+        card.add(logout);
         page.add(card, BorderLayout.CENTER);
         return page;
     }
@@ -507,15 +539,43 @@ public class BootloaderFinance extends JFrame {
             JOptionPane.showMessageDialog(this, "Calcule uma simulação antes de salvar.");
             return;
         }
-        history.add(lastSimulation);
+        try {
+            database.insert(lastSimulation, user.id);
+            history.add(lastSimulation);
+            addHistoryRow(lastSimulation);
+            JOptionPane.showMessageDialog(this, "Simulação salva no banco de dados.");
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível salvar", ex);
+        }
+    }
+
+    private void loadHistory() {
+        try {
+            history.clear();
+            history.addAll(database.findAll(user.id));
+            historyModel.setRowCount(0);
+            for (Simulation simulation : history) {
+                addHistoryRow(simulation);
+            }
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível carregar", ex);
+        }
+    }
+
+    private void addHistoryRow(Simulation simulation) {
         historyModel.addRow(new Object[]{
-                lastSimulation.date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")),
-                lastSimulation.scenario,
-                currency.format(lastSimulation.invested),
-                currency.format(lastSimulation.balance),
-                currency.format(lastSimulation.interest)
+                simulation.date.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")),
+                simulation.scenario,
+                currency.format(simulation.invested),
+                currency.format(simulation.balance),
+                currency.format(simulation.interest)
         });
-        JOptionPane.showMessageDialog(this, "Simulação salva no histórico.");
+    }
+
+    private void showDatabaseError(String action, SQLException ex) {
+        JOptionPane.showMessageDialog(this,
+                "Erro no banco de dados: " + action + ".\n" + ex.getMessage(),
+                "Erro de banco de dados", JOptionPane.ERROR_MESSAGE);
     }
 
     private void exportCsv() {
@@ -541,6 +601,311 @@ public class BootloaderFinance extends JFrame {
         }
     }
 
+    private static class AuthUser {
+        final long id;
+        final String username;
+
+        AuthUser(long id, String username) {
+            this.id = id;
+            this.username = username;
+        }
+    }
+
+    private static class UserDatabase {
+        private static final String URL = "jdbc:sqlite:bootloader-finance.db";
+        private static final int PASSWORD_ITERATIONS = 120_000;
+        private static final int SALT_LENGTH = 16;
+        private static final int HASH_LENGTH = 32;
+        private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+        UserDatabase() throws SQLException {
+            try (Connection connection = DriverManager.getConnection(URL);
+                 Statement statement = connection.createStatement()) {
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS users (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                        "username TEXT NOT NULL UNIQUE COLLATE NOCASE, " +
+                        "password_salt BLOB NOT NULL, password_hash BLOB NOT NULL, " +
+                        "password_iterations INTEGER NOT NULL)");
+            }
+        }
+
+        AuthUser authenticate(String username, char[] password) throws SQLException {
+            String normalizedUsername = username.trim();
+            try (Connection connection = DriverManager.getConnection(URL);
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT id, username, password_salt, password_hash, password_iterations " +
+                         "FROM users WHERE username = ? COLLATE NOCASE")) {
+                statement.setString(1, normalizedUsername);
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) {
+                        return null;
+                    }
+                    byte[] salt = result.getBytes("password_salt");
+                    byte[] expectedHash = result.getBytes("password_hash");
+                    byte[] actualHash = hashPassword(password, salt, result.getInt("password_iterations"));
+                    if (!MessageDigest.isEqual(expectedHash, actualHash)) {
+                        return null;
+                    }
+                    return new AuthUser(result.getLong("id"), result.getString("username"));
+                }
+            }
+        }
+
+        AuthUser register(String username, char[] password) throws SQLException {
+            byte[] salt = new byte[SALT_LENGTH];
+            SECURE_RANDOM.nextBytes(salt);
+            byte[] passwordHash = hashPassword(password, salt, PASSWORD_ITERATIONS);
+            try (Connection connection = DriverManager.getConnection(URL);
+                 PreparedStatement statement = connection.prepareStatement(
+                         "INSERT INTO users (username, password_salt, password_hash, password_iterations) " +
+                         "VALUES (?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS)) {
+                statement.setString(1, username.trim());
+                statement.setBytes(2, salt);
+                statement.setBytes(3, passwordHash);
+                statement.setInt(4, PASSWORD_ITERATIONS);
+                statement.executeUpdate();
+                try (ResultSet keys = statement.getGeneratedKeys()) {
+                    if (!keys.next()) {
+                        throw new SQLException("Não foi possível criar a conta.");
+                    }
+                    return new AuthUser(keys.getLong(1), username.trim());
+                }
+            }
+        }
+
+        private static byte[] hashPassword(char[] password, byte[] salt, int iterations) throws SQLException {
+            PBEKeySpec spec = new PBEKeySpec(password, salt, iterations, HASH_LENGTH * 8);
+            try {
+                return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                        .generateSecret(spec).getEncoded();
+            } catch (GeneralSecurityException ex) {
+                throw new SQLException("Não foi possível proteger a senha.", ex);
+            } finally {
+                spec.clearPassword();
+            }
+        }
+    }
+
+    private static class LoginDialog extends JDialog {
+        private static final Color LOGIN_GREEN = new Color(20, 125, 82);
+        private static final Color LOGIN_NAVY = new Color(10, 35, 28);
+        private final UserDatabase database;
+        private final CardLayout cardLayout = new CardLayout();
+        private final JPanel cardPanel = new JPanel(cardLayout);
+        private AuthUser authenticatedUser;
+
+        LoginDialog(UserDatabase database) {
+            super((Frame) null, "Bootloader Finance | Entrar", true);
+            this.database = database;
+            setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+            setSize(480, 560);
+            setResizable(false);
+            setLocationRelativeTo(null);
+
+            JPanel root = new JPanel(new BorderLayout());
+            root.setBackground(new Color(246, 248, 247));
+            root.add(createHeader(), BorderLayout.NORTH);
+            cardPanel.setOpaque(false);
+            cardPanel.setBorder(new EmptyBorder(24, 34, 30, 34));
+            cardPanel.add(createLoginPanel(), "login");
+            cardPanel.add(createRegisterPanel(), "register");
+            root.add(cardPanel, BorderLayout.CENTER);
+            setContentPane(root);
+            cardLayout.show(cardPanel, "login");
+        }
+
+        AuthUser showDialog() {
+            setVisible(true);
+            return authenticatedUser;
+        }
+
+        private JPanel createHeader() {
+            JPanel header = new JPanel();
+            header.setBackground(LOGIN_NAVY);
+            header.setBorder(new EmptyBorder(28, 34, 24, 34));
+            header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
+            JLabel brand = new JLabel("Bootloader Finance");
+            brand.setForeground(Color.WHITE);
+            brand.setFont(new Font("SansSerif", Font.BOLD, 24));
+            JLabel subtitle = new JLabel("PLANEJAMENTO FINANCEIRO PESSOAL");
+            subtitle.setForeground(new Color(145, 177, 161));
+            subtitle.setFont(new Font("SansSerif", Font.PLAIN, 10));
+            header.add(brand);
+            header.add(Box.createVerticalStrut(6));
+            header.add(subtitle);
+            return header;
+        }
+
+        private JPanel createLoginPanel() {
+            JPanel panel = createFormPanel();
+            panel.add(authTitle("Bem-vindo de volta", "Entre na sua conta para continuar."));
+            panel.add(Box.createVerticalStrut(22));
+            JTextField username = authTextField();
+            JPasswordField password = authPasswordField();
+            addAuthField(panel, "Usuário", username);
+            addAuthField(panel, "Senha", password);
+            panel.add(Box.createVerticalStrut(14));
+
+            JButton login = authButton("Entrar");
+            login.addActionListener(e -> {
+                char[] enteredPassword = password.getPassword();
+                try {
+                    if (username.getText().trim().isEmpty() || enteredPassword.length == 0) {
+                        showAuthMessage("Informe seu usuário e sua senha.");
+                        return;
+                    }
+                    authenticatedUser = database.authenticate(username.getText(), enteredPassword);
+                    if (authenticatedUser == null) {
+                        showAuthMessage("Usuário ou senha incorretos.");
+                        password.setText("");
+                        return;
+                    }
+                    dispose();
+                } catch (SQLException ex) {
+                    showAuthError("Não foi possível entrar: " + ex.getMessage());
+                } finally {
+                    Arrays.fill(enteredPassword, '\0');
+                }
+            });
+            panel.add(login);
+            panel.add(Box.createVerticalStrut(14));
+            panel.add(authLink("Não tem uma conta? Criar conta", "register"));
+            return panel;
+        }
+
+        private JPanel createRegisterPanel() {
+            JPanel panel = createFormPanel();
+            panel.add(authTitle("Criar sua conta", "Seus dados ficam armazenados localmente."));
+            panel.add(Box.createVerticalStrut(18));
+            JTextField username = authTextField();
+            JPasswordField password = authPasswordField();
+            JPasswordField confirmPassword = authPasswordField();
+            addAuthField(panel, "Usuário", username);
+            addAuthField(panel, "Senha (mínimo 8 caracteres)", password);
+            addAuthField(panel, "Confirme a senha", confirmPassword);
+            panel.add(Box.createVerticalStrut(8));
+
+            JButton register = authButton("Criar conta");
+            register.addActionListener(e -> {
+                String enteredUsername = username.getText().trim();
+                char[] enteredPassword = password.getPassword();
+                char[] confirmation = confirmPassword.getPassword();
+                try {
+                    if (!enteredUsername.matches("[A-Za-z0-9._-]{3,32}")) {
+                        showAuthMessage("Use um usuário de 3 a 32 caracteres: letras, números, ponto, hífen ou sublinhado.");
+                        return;
+                    }
+                    if (enteredPassword.length < 8) {
+                        showAuthMessage("A senha deve ter pelo menos 8 caracteres.");
+                        return;
+                    }
+                    if (!Arrays.equals(enteredPassword, confirmation)) {
+                        showAuthMessage("As senhas não coincidem.");
+                        return;
+                    }
+                    authenticatedUser = database.register(enteredUsername, enteredPassword);
+                    dispose();
+                } catch (SQLException ex) {
+                    if (ex.getMessage() != null && ex.getMessage().contains("users.username")) {
+                        showAuthMessage("Esse nome de usuário já está em uso.");
+                    } else {
+                        showAuthError("Não foi possível criar a conta: " + ex.getMessage());
+                    }
+                } finally {
+                    Arrays.fill(enteredPassword, '\0');
+                    Arrays.fill(confirmation, '\0');
+                }
+            });
+            panel.add(register);
+            panel.add(Box.createVerticalStrut(10));
+            panel.add(authLink("Já tem uma conta? Entrar", "login"));
+            return panel;
+        }
+
+        private JPanel createFormPanel() {
+            JPanel panel = new JPanel();
+            panel.setOpaque(false);
+            panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+            return panel;
+        }
+
+        private JLabel authTitle(String title, String subtitle) {
+            JLabel label = new JLabel("<html><div style='text-align:center'>" +
+                    "<span style='font-size:20pt;font-weight:bold'>" + title + "</span><br>" +
+                    "<span style='font-size:10pt;color:#77857e'>" + subtitle + "</span></div></html>");
+            label.setAlignmentX(Component.CENTER_ALIGNMENT);
+            label.setForeground(new Color(35, 48, 43));
+            return label;
+        }
+
+        private void addAuthField(JPanel panel, String labelText, JComponent field) {
+            JLabel label = new JLabel(labelText);
+            label.setForeground(new Color(74, 91, 82));
+            label.setFont(new Font("SansSerif", Font.BOLD, 11));
+            label.setAlignmentX(Component.LEFT_ALIGNMENT);
+            field.setAlignmentX(Component.LEFT_ALIGNMENT);
+            panel.add(label);
+            panel.add(Box.createVerticalStrut(5));
+            panel.add(field);
+            panel.add(Box.createVerticalStrut(12));
+        }
+
+        private JTextField authTextField() {
+            JTextField field = new JTextField();
+            styleAuthField(field);
+            return field;
+        }
+
+        private JPasswordField authPasswordField() {
+            JPasswordField field = new JPasswordField();
+            styleAuthField(field);
+            return field;
+        }
+
+        private void styleAuthField(JTextField field) {
+            field.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+            field.setPreferredSize(new Dimension(340, 38));
+            field.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            field.setBackground(Color.WHITE);
+            field.setBorder(new CompoundBorder(new LineBorder(new Color(222, 231, 226)),
+                    new EmptyBorder(8, 10, 8, 10)));
+        }
+
+        private JButton authButton(String text) {
+            JButton button = new JButton(text);
+            button.setAlignmentX(Component.LEFT_ALIGNMENT);
+            button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+            button.setPreferredSize(new Dimension(340, 42));
+            button.setForeground(LOGIN_GREEN);
+            button.setBackground(new Color(229, 245, 237));
+            button.setFont(new Font("SansSerif", Font.BOLD, 13));
+            button.setFocusPainted(false);
+            button.setBorder(new EmptyBorder(10, 15, 10, 15));
+            button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            return button;
+        }
+
+        private JButton authLink(String text, String card) {
+            JButton button = new JButton(text);
+            button.setAlignmentX(Component.CENTER_ALIGNMENT);
+            button.setForeground(LOGIN_GREEN);
+            button.setBackground(new Color(246, 248, 247));
+            button.setBorderPainted(false);
+            button.setFocusPainted(false);
+            button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            button.addActionListener(e -> cardLayout.show(cardPanel, card));
+            return button;
+        }
+
+        private void showAuthMessage(String message) {
+            JOptionPane.showMessageDialog(this, message, "Atenção", JOptionPane.WARNING_MESSAGE);
+        }
+
+        private void showAuthError(String message) {
+            JOptionPane.showMessageDialog(this, message, "Erro de autenticação", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
     private static class Simulation {
         LocalDateTime date;
         String scenario;
@@ -555,6 +920,175 @@ public class BootloaderFinance extends JFrame {
             this.rate = rate; this.inflation = inflation; this.months = months; this.invested = invested;
             this.balance = balance; this.interest = interest; this.realBalance = realBalance;
             this.totalReturn = totalReturn; this.balances = balances; this.investments = investments;
+        }
+    }
+
+    private static class SimulationDatabase {
+        private static final String URL = "jdbc:sqlite:bootloader-finance.db";
+        private SQLException initializationError;
+
+        SimulationDatabase() {
+            try (Connection connection = connectUnchecked()) {
+                try (Statement statement = connection.createStatement()) {
+                    statement.executeUpdate("CREATE TABLE IF NOT EXISTS simulations (" +
+                            "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                            "owner_user_id INTEGER, " +
+                            "date TEXT NOT NULL, scenario TEXT NOT NULL, initial_value REAL NOT NULL, " +
+                            "monthly_value REAL NOT NULL, rate REAL NOT NULL, inflation REAL NOT NULL, " +
+                            "months INTEGER NOT NULL, invested REAL NOT NULL, balance REAL NOT NULL, " +
+                            "interest REAL NOT NULL, real_balance REAL NOT NULL, total_return REAL NOT NULL)");
+                    boolean hasOwnerColumn = false;
+                    try (ResultSet columns = statement.executeQuery("PRAGMA table_info(simulations)")) {
+                        while (columns.next()) {
+                            if ("owner_user_id".equals(columns.getString("name"))) {
+                                hasOwnerColumn = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!hasOwnerColumn) {
+                        statement.executeUpdate("ALTER TABLE simulations ADD COLUMN owner_user_id INTEGER");
+                    }
+                    statement.executeUpdate("CREATE TABLE IF NOT EXISTS projection_points (" +
+                            "simulation_id INTEGER NOT NULL, month INTEGER NOT NULL, " +
+                            "invested REAL NOT NULL, balance REAL NOT NULL, " +
+                            "FOREIGN KEY(simulation_id) REFERENCES simulations(id) ON DELETE CASCADE)");
+                    statement.executeUpdate("PRAGMA foreign_keys = ON");
+                    statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_projection_simulation " +
+                            "ON projection_points(simulation_id)");
+                    statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_simulations_owner " +
+                            "ON simulations(owner_user_id)");
+                }
+            } catch (SQLException ex) {
+                initializationError = ex;
+            }
+        }
+
+        private Connection connectUnchecked() throws SQLException {
+            if (initializationError != null) {
+                throw initializationError;
+            }
+            return DriverManager.getConnection(URL);
+        }
+
+        private Connection connect() throws SQLException {
+            if (initializationError != null) {
+                throw initializationError;
+            }
+            return DriverManager.getConnection(URL);
+        }
+
+        void insert(Simulation simulation, long userId) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "INSERT INTO simulations (owner_user_id, date, scenario, initial_value, monthly_value, rate, inflation, " +
+                         "months, invested, balance, interest, real_balance, total_return) " +
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         Statement.RETURN_GENERATED_KEYS)) {
+                connection.setAutoCommit(false);
+                statement.setLong(1, userId);
+                statement.setString(2, simulation.date.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+                statement.setString(3, simulation.scenario);
+                statement.setDouble(4, simulation.initial);
+                statement.setDouble(5, simulation.monthly);
+                statement.setDouble(6, simulation.rate);
+                statement.setDouble(7, simulation.inflation);
+                statement.setInt(8, simulation.months);
+                statement.setDouble(9, simulation.invested);
+                statement.setDouble(10, simulation.balance);
+                statement.setDouble(11, simulation.interest);
+                statement.setDouble(12, simulation.realBalance);
+                statement.setDouble(13, simulation.totalReturn);
+                statement.executeUpdate();
+
+                try (ResultSet keys = statement.getGeneratedKeys()) {
+                    if (!keys.next()) {
+                        throw new SQLException("Não foi possível obter o identificador da simulação.");
+                    }
+                    long simulationId = keys.getLong(1);
+                    try (PreparedStatement pointStatement = connection.prepareStatement(
+                            "INSERT INTO projection_points (simulation_id, month, invested, balance) " +
+                            "VALUES (?, ?, ?, ?)")) {
+                        for (int month = 0; month < simulation.balances.size(); month++) {
+                            pointStatement.setLong(1, simulationId);
+                            pointStatement.setInt(2, month);
+                            pointStatement.setDouble(3, simulation.investments.get(month));
+                            pointStatement.setDouble(4, simulation.balances.get(month));
+                            pointStatement.addBatch();
+                        }
+                        pointStatement.executeBatch();
+                    }
+                }
+                connection.commit();
+            } catch (SQLException ex) {
+                throw ex;
+            }
+        }
+
+        List<Simulation> findAll(long userId) throws SQLException {
+            List<Simulation> simulations = new ArrayList<>();
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT * FROM simulations WHERE owner_user_id = ? ORDER BY date DESC, id DESC")) {
+                statement.setLong(1, userId);
+                try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    long id = rows.getLong("id");
+                    List<Double> balances = new ArrayList<>();
+                    List<Double> investments = new ArrayList<>();
+                    try (PreparedStatement pointsStatement = connection.prepareStatement(
+                            "SELECT month, invested, balance FROM projection_points " +
+                            "WHERE simulation_id = ? ORDER BY month");
+                         ) {
+                        pointsStatement.setLong(1, id);
+                        try (ResultSet points = pointsStatement.executeQuery()) {
+                            while (points.next()) {
+                                investments.add(points.getDouble("invested"));
+                                balances.add(points.getDouble("balance"));
+                            }
+                        }
+                    }
+                    if (balances.isEmpty()) {
+                        balances = new ArrayList<>();
+                        investments = new ArrayList<>();
+                        balances.add(rows.getDouble("balance"));
+                        investments.add(rows.getDouble("invested"));
+                    }
+                    simulations.add(new Simulation(
+                            LocalDateTime.parse(rows.getString("date"), DateTimeFormatter.ISO_LOCAL_DATE_TIME),
+                            rows.getString("scenario"),
+                            rows.getDouble("initial_value"),
+                            rows.getDouble("monthly_value"),
+                            rows.getDouble("rate"),
+                            rows.getDouble("inflation"),
+                            rows.getInt("months"),
+                            rows.getDouble("invested"),
+                            rows.getDouble("balance"),
+                            rows.getDouble("interest"),
+                            rows.getDouble("real_balance"),
+                            rows.getDouble("total_return"),
+                            balances,
+                            investments));
+                }
+                }
+            }
+            return simulations;
+        }
+
+        void clear(long userId) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement points = connection.prepareStatement(
+                         "DELETE FROM projection_points WHERE simulation_id IN " +
+                         "(SELECT id FROM simulations WHERE owner_user_id = ?)");
+                 PreparedStatement simulations = connection.prepareStatement(
+                         "DELETE FROM simulations WHERE owner_user_id = ?")) {
+                connection.setAutoCommit(false);
+                points.setLong(1, userId);
+                points.executeUpdate();
+                simulations.setLong(1, userId);
+                simulations.executeUpdate();
+                connection.commit();
+            }
         }
     }
 
@@ -623,7 +1157,21 @@ public class BootloaderFinance extends JFrame {
         SwingUtilities.invokeLater(() -> {
             try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); }
             catch (Exception ignored) {}
-            new BootloaderFinance().setVisible(true);
+            try {
+                UserDatabase userDatabase = new UserDatabase();
+                showLogin(userDatabase);
+            } catch (SQLException ex) {
+                JOptionPane.showMessageDialog(null,
+                        "Não foi possível abrir o banco de dados de usuários.\n" + ex.getMessage(),
+                        "Erro de inicialização", JOptionPane.ERROR_MESSAGE);
+            }
         });
+    }
+
+    private static void showLogin(UserDatabase userDatabase) {
+        AuthUser user = new LoginDialog(userDatabase).showDialog();
+        if (user != null) {
+            new BootloaderFinance(user, userDatabase).setVisible(true);
+        }
     }
 }

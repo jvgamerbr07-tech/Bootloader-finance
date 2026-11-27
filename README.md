@@ -26,13 +26,16 @@ java -cp target/classes br.com.bootloader.BootloaderFinance
 ```
 
 ## Funcionalidades
+- Tela inicial de login com cadastro de contas locais.
+- Senhas protegidas com hash PBKDF2 e salt individual.
+- Histórico de simulações separado por usuário.
 - Dashboard com saldo projetado, rentabilidade, prazo e juros acumulados.
 - Simulador com investimento inicial, aporte mensal, taxa mensal, prazo e inflação.
 - Cenários personalizado, conservador e otimista.
 - Cálculo de juros compostos com aportes ao final de cada mês.
 - Estimativa de poder de compra descontando a inflação.
 - Gráfico de saldo projetado versus total investido.
-- Histórico salvo durante a execução do programa.
+- Histórico persistido em banco de dados SQLite local (`bootloader-finance.db`).
 - Exportação da série mensal para CSV.
 
 ## Fórmula usada
@@ -45,3 +48,5 @@ O valor investido é o capital inicial mais a soma dos aportes. O rendimento é 
 - A taxa mensal deve ser informada em porcentagem. Exemplo: `0.8` significa 0,8% ao mês.
 - O prazo aceito é de 1 a 600 meses.
 - Os dados são demonstrativos. O aplicativo não consulta bancos nem garante rentabilidade.
+- As simulações são persistidas no arquivo `bootloader-finance.db`, criado na pasta onde o aplicativo é executado.
+- No primeiro acesso, selecione **Criar conta**. O usuário deve ter de 3 a 32 caracteres e a senha, no mínimo 8 caracteres.
