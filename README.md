@@ -1,0 +1,47 @@
+# Bootloader Finance — Simulador financeiro em Java
+
+Aplicação desktop em Java Swing, inspirada no layout enviado: menu lateral verde-escuro, cartões de indicadores, painel de projeção e formulários claros.
+
+## Requisitos
+- JDK 17 ou superior
+- Visual Studio Code
+- Extensões recomendadas: **Extension Pack for Java** e **Maven for Java**
+
+## Como executar no VS Code
+1. Extraia o arquivo ZIP.
+2. Abra a pasta `bootloader-finance` no VS Code (Arquivo → Abrir Pasta).
+3. Aguarde o VS Code importar o projeto Maven.
+4. Abra `src/main/java/br/com/bootloader/BootloaderFinance.java`.
+5. Clique em **Run** acima do método `main`.
+
+Também é possível executar pelo terminal, dentro da pasta do projeto:
+```bash
+mvn clean compile
+mvn exec:java -Dexec.mainClass="br.com.bootloader.BootloaderFinance"
+```
+Se o comando `exec:java` não estiver disponível, execute pelo botão Run do VS Code ou use:
+```bash
+mvn package
+java -cp target/classes br.com.bootloader.BootloaderFinance
+```
+
+## Funcionalidades
+- Dashboard com saldo projetado, rentabilidade, prazo e juros acumulados.
+- Simulador com investimento inicial, aporte mensal, taxa mensal, prazo e inflação.
+- Cenários personalizado, conservador e otimista.
+- Cálculo de juros compostos com aportes ao final de cada mês.
+- Estimativa de poder de compra descontando a inflação.
+- Gráfico de saldo projetado versus total investido.
+- Histórico salvo durante a execução do programa.
+- Exportação da série mensal para CSV.
+
+## Fórmula usada
+A cada mês:
+`saldo = saldo * (1 + taxa_mensal) + aporte_mensal`
+
+O valor investido é o capital inicial mais a soma dos aportes. O rendimento é a diferença entre saldo final e total investido.
+
+## Observações
+- A taxa mensal deve ser informada em porcentagem. Exemplo: `0.8` significa 0,8% ao mês.
+- O prazo aceito é de 1 a 600 meses.
+- Os dados são demonstrativos. O aplicativo não consulta bancos nem garante rentabilidade.
