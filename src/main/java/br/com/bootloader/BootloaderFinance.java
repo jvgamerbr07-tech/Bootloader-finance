@@ -34,8 +34,14 @@ public class BootloaderFinance extends JFrame {
 
     private JTextField initialField, monthlyField, rateField, monthsField, inflationField;
     private JComboBox<String> scenarioBox;
+    private JTextField employeeCountField, employeeSalaryField, employerCostsField;
+    private JTextField employeeRevenueField, oneTimeCostField;
+    private JComboBox<String> staffingActionBox;
     private JLabel resultBalance, resultInvested, resultInterest, resultReturn;
     private JLabel dashboardBalance, dashboardGrowth, dashboardMonths, dashboardInterest;
+    private JLabel staffingBenefitLabel, staffingCostLabel;
+    private JLabel staffingBenefitResult, staffingCostResult, staffingOneTimeResult;
+    private JLabel staffingMonthlyResult, staffingYearResult;
     private ProjectionChart projectionChart, dashboardChart;
     private DefaultTableModel historyModel;
 
@@ -54,6 +60,7 @@ public class BootloaderFinance extends JFrame {
         content.setBackground(BG);
         content.add(createDashboard(), "dashboard");
         content.add(createSimulator(), "simulator");
+        content.add(createStaffingCalculator(), "staffing");
         content.add(createHistory(), "history");
         content.add(createSettings(), "settings");
         add(content, BorderLayout.CENTER);
@@ -88,6 +95,7 @@ public class BootloaderFinance extends JFrame {
 
         addNavButton(side, "▦   Dashboard", "dashboard");
         addNavButton(side, "◈   Simulador", "simulator");
+        addNavButton(side, "♙   Equipe / RH", "staffing");
         addNavButton(side, "▤   Histórico", "history");
         addNavButton(side, "⚙   Configurações", "settings");
 
@@ -219,17 +227,20 @@ public class BootloaderFinance extends JFrame {
     }
 
     private JPanel metricCard(String title, JLabel value, String hint) {
+        return metricCard(new JLabel(title), value, hint);
+    }
+
+    private JPanel metricCard(JLabel title, JLabel value, String hint) {
         JPanel card = whiteCard();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        JLabel t = new JLabel(title);
-        t.setForeground(MUTED);
-        t.setFont(new Font("SansSerif", Font.BOLD, 9));
+        title.setForeground(MUTED);
+        title.setFont(new Font("SansSerif", Font.BOLD, 9));
         value.setForeground(TEXT);
         value.setFont(new Font("SansSerif", Font.BOLD, 21));
         JLabel h = new JLabel(hint);
         h.setForeground(MUTED);
         h.setFont(new Font("SansSerif", Font.PLAIN, 10));
-        card.add(t);
+        card.add(title);
         card.add(Box.createVerticalStrut(13));
         card.add(value);
         card.add(Box.createVerticalStrut(8));
@@ -314,6 +325,151 @@ public class BootloaderFinance extends JFrame {
         body.add(results, BorderLayout.CENTER);
         page.add(body, BorderLayout.CENTER);
         return page;
+    }
+
+    private JPanel createStaffingCalculator() {
+        JPanel page = pageBase("Ferramentas / Equipe", "Impacto de contratações e demissões.",
+                "Estime como a mudança no quadro de funcionários afeta custos e ganhos.");
+        JPanel body = new JPanel(new BorderLayout(14, 0));
+        body.setOpaque(false);
+
+        JPanel form = whiteCard();
+        form.setPreferredSize(new Dimension(360, 0));
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
+        form.add(sectionTitle("Dados da equipe", "Informe seus custos e ganhos estimados por empregado."));
+        form.add(Box.createVerticalStrut(18));
+
+        staffingActionBox = new JComboBox<>(new String[]{"Contratar", "Demitir"});
+        styleCombo(staffingActionBox);
+        addComboField(form, "Ação", staffingActionBox);
+        employeeCountField = addField(form, "Quantidade de empregados", "1");
+        employeeSalaryField = addField(form, "Salário bruto mensal por empregado (R$)", "3000");
+        employerCostsField = addField(form, "Encargos e benefícios sobre a folha (%)", "30");
+        employeeRevenueField = addField(form, "Ganho/receita mensal estimado por empregado (R$)", "5000");
+        oneTimeCostField = addField(form, "Custo pontual por empregado (R$)", "0");
+
+        JButton calculate = primaryButton("Calcular impacto");
+        calculate.setForeground(GREEN);
+        calculate.setBackground(LIGHT_GREEN);
+        calculate.setAlignmentX(Component.LEFT_ALIGNMENT);
+        calculate.addActionListener(e -> calculateStaffingImpact());
+        form.add(calculate);
+
+        JPanel results = whiteCard();
+        results.setLayout(new BorderLayout(0, 14));
+        results.add(sectionTitle("Resultado estimado",
+                "Contratação: compara receita com folha. Demissão: compara folha economizada com receita perdida."),
+                BorderLayout.NORTH);
+        JPanel metrics = new JPanel(new GridLayout(0, 2, 10, 10));
+        metrics.setOpaque(false);
+        staffingBenefitResult = new JLabel("—");
+        staffingCostResult = new JLabel("—");
+        staffingOneTimeResult = new JLabel("—");
+        staffingMonthlyResult = new JLabel("—");
+        staffingYearResult = new JLabel("—");
+        staffingBenefitLabel = new JLabel("GANHO MENSAL ESTIMADO");
+        staffingCostLabel = new JLabel("CUSTO MENSAL ESTIMADO");
+        metrics.add(metricCard(staffingBenefitLabel, staffingBenefitResult,
+                "Receita na contratação ou folha economizada na demissão"));
+        metrics.add(metricCard(staffingCostLabel, staffingCostResult,
+                "Folha na contratação ou receita perdida na demissão"));
+        metrics.add(metricCard("CUSTO PONTUAL TOTAL", staffingOneTimeResult,
+                "Admissão ou desligamento para o grupo informado"));
+        metrics.add(metricCard("IMPACTO LÍQUIDO MENSAL", staffingMonthlyResult,
+                "Ganho mensal menos custo mensal"));
+        metrics.add(metricCard("IMPACTO LÍQUIDO NO 1º ANO", staffingYearResult,
+                "12 meses de impacto menos o custo pontual"));
+        results.add(metrics, BorderLayout.CENTER);
+
+        JLabel assumptions = new JLabel("<html><div style='width:440px'>" +
+                "Estimativa simplificada: encargos e benefícios são aplicados como percentual do salário. " +
+                "O custo pontual representa admissão ou desligamento por empregado. " +
+                "Não inclui impostos específicos, multas, aviso prévio ou variações reais de produtividade; " +
+                "informe esses valores nas estimativas para aproximar o resultado.</div></html>");
+        assumptions.setForeground(MUTED);
+        assumptions.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        assumptions.setBorder(new EmptyBorder(10, 4, 4, 4));
+        results.add(assumptions, BorderLayout.SOUTH);
+
+        staffingActionBox.addActionListener(e -> {
+            updateStaffingLabels();
+            staffingBenefitResult.setText("—");
+            staffingCostResult.setText("—");
+            staffingOneTimeResult.setText("—");
+            staffingMonthlyResult.setText("—");
+            staffingYearResult.setText("—");
+        });
+        body.add(form, BorderLayout.WEST);
+        body.add(results, BorderLayout.CENTER);
+        page.add(body, BorderLayout.CENTER);
+        return page;
+    }
+
+    private void addComboField(JPanel panel, String labelText, JComboBox<String> combo) {
+        panel.add(fieldLabel(labelText));
+        panel.add(Box.createVerticalStrut(6));
+        combo.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(combo);
+        panel.add(Box.createVerticalStrut(12));
+    }
+
+    private void updateStaffingLabels() {
+        boolean hiring = staffingActionBox.getSelectedIndex() == 0;
+        staffingBenefitLabel.setText(hiring ? "GANHO MENSAL ESTIMADO" : "ECONOMIA MENSAL ESTIMADA");
+        staffingCostLabel.setText(hiring ? "CUSTO MENSAL ESTIMADO" : "PERDA MENSAL ESTIMADA");
+    }
+
+    private void calculateStaffingImpact() {
+        try {
+            int employeeCount = Integer.parseInt(employeeCountField.getText().trim());
+            double salary = parseNumber(employeeSalaryField.getText());
+            double employerCostsPercent = parseNumber(employerCostsField.getText());
+            double estimatedRevenue = parseNumber(employeeRevenueField.getText());
+            double oneTimeCost = parseNumber(oneTimeCostField.getText());
+
+            if (employeeCount < 1 || employeeCount > 100_000) {
+                throw new IllegalArgumentException("A quantidade deve estar entre 1 e 100.000 empregados.");
+            }
+            if (!Double.isFinite(salary) || !Double.isFinite(employerCostsPercent)
+                    || !Double.isFinite(estimatedRevenue) || !Double.isFinite(oneTimeCost)
+                    || salary < 0 || employerCostsPercent < 0 || estimatedRevenue < 0 || oneTimeCost < 0) {
+                throw new IllegalArgumentException("Informe valores numéricos válidos e não negativos.");
+            }
+
+            double payrollPerEmployee = salary * (1 + employerCostsPercent / 100);
+            double payroll = payrollPerEmployee * employeeCount;
+            double revenue = estimatedRevenue * employeeCount;
+            double oneTimeTotal = oneTimeCost * employeeCount;
+            boolean hiring = staffingActionBox.getSelectedIndex() == 0;
+            double benefit = hiring ? revenue : payroll;
+            double cost = hiring ? payroll : revenue;
+            double monthlyImpact = benefit - cost;
+            double firstYearImpact = monthlyImpact * 12 - oneTimeTotal;
+
+            if (!Double.isFinite(benefit) || !Double.isFinite(cost)
+                    || !Double.isFinite(monthlyImpact) || !Double.isFinite(firstYearImpact)) {
+                throw new IllegalArgumentException("Os valores informados são grandes demais para calcular.");
+            }
+
+            updateStaffingLabels();
+            staffingBenefitResult.setText(currency.format(benefit));
+            staffingCostResult.setText(currency.format(cost));
+            staffingOneTimeResult.setText(currency.format(oneTimeTotal));
+            staffingMonthlyResult.setText(formatImpact(monthlyImpact));
+            staffingMonthlyResult.setForeground(monthlyImpact >= 0 ? GREEN : new Color(180, 55, 55));
+            staffingYearResult.setText(formatImpact(firstYearImpact));
+            staffingYearResult.setForeground(firstYearImpact >= 0 ? GREEN : new Color(180, 55, 55));
+        } catch (NumberFormatException ex) {
+            JOptionPane.showMessageDialog(this, "Confira a quantidade e os valores informados.",
+                    "Dados inválidos", JOptionPane.WARNING_MESSAGE);
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Não foi possível calcular",
+                    JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private String formatImpact(double value) {
+        return (value > 0 ? "+" : "") + currency.format(value);
     }
 
     private JTextField addField(JPanel panel, String label, String value) {

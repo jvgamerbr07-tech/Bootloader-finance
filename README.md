@@ -29,6 +29,7 @@ java -cp target/classes br.com.bootloader.BootloaderFinance
 - Tela inicial de login com cadastro de contas locais.
 - Senhas protegidas com hash PBKDF2 e salt individual.
 - Histórico de simulações separado por usuário.
+- Calculadora de impacto estimado de contratação e demissão, incluindo folha, encargos, ganhos mensais e custo pontual.
 - Dashboard com saldo projetado, rentabilidade, prazo e juros acumulados.
 - Simulador com investimento inicial, aporte mensal, taxa mensal, prazo e inflação.
 - Cenários personalizado, conservador e otimista.
@@ -50,3 +51,4 @@ O valor investido é o capital inicial mais a soma dos aportes. O rendimento é 
 - Os dados são demonstrativos. O aplicativo não consulta bancos nem garante rentabilidade.
 - As simulações são persistidas no arquivo `bootloader-finance.db`, criado na pasta onde o aplicativo é executado.
 - No primeiro acesso, selecione **Criar conta**. O usuário deve ter de 3 a 32 caracteres e a senha, no mínimo 8 caracteres.
+- A calculadora de equipe usa os valores estimados informados pelo usuário; os resultados não substituem o cálculo contábil de encargos ou verbas rescisórias.
