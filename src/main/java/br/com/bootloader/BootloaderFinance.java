@@ -13,6 +13,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 import java.text.NumberFormat;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.List;
@@ -30,6 +31,7 @@ public class BootloaderFinance extends JFrame {
     private final List<Simulation> history = new ArrayList<>();
     private final SimulationDatabase database = new SimulationDatabase();
     private final InventoryDatabase inventoryDatabase = new InventoryDatabase();
+    private final StoreOperationsDatabase storeOperationsDatabase = new StoreOperationsDatabase();
     private final UserDatabase userDatabase;
     private final AuthUser user;
 
@@ -48,6 +50,9 @@ public class BootloaderFinance extends JFrame {
     private DefaultTableModel inventoryModel;
     private JTable inventoryTable;
     private JLabel inventoryProductCount, inventoryUnitCount, inventoryValue, inventoryLowStock;
+    private DefaultTableModel storeHoursModel, timePunchModel;
+    private JTable storeHoursTable;
+    private JTextField employeeNameField;
 
     public BootloaderFinance(AuthUser user, UserDatabase userDatabase) {
         super("Bootloader Finance | Simulador financeiro — " + user.username);
@@ -66,12 +71,15 @@ public class BootloaderFinance extends JFrame {
         content.add(createSimulator(), "simulator");
         content.add(createStaffingCalculator(), "staffing");
         content.add(createInventory(), "inventory");
+        content.add(createStoreOperations(), "storeOperations");
         content.add(createHistory(), "history");
         content.add(createSettings(), "settings");
         add(content, BorderLayout.CENTER);
 
         loadHistory();
         loadInventory();
+        loadStoreHours();
+        loadTimePunches();
         showPage("dashboard");
     }
 
@@ -103,6 +111,7 @@ public class BootloaderFinance extends JFrame {
         addNavButton(side, "◈   Simulador", "simulator");
         addNavButton(side, "♙   Equipe / RH", "staffing");
         addNavButton(side, "▣   Estoque", "inventory");
+        addNavButton(side, "◷   Horários e ponto", "storeOperations");
         addNavButton(side, "▤   Histórico", "history");
         addNavButton(side, "⚙   Configurações", "settings");
 
@@ -695,6 +704,204 @@ public class BootloaderFinance extends JFrame {
             inventoryLowStock.setText(Integer.toString(lowStockCount));
         } catch (SQLException ex) {
             showDatabaseError("não foi possível carregar o estoque", ex);
+        }
+    }
+
+    private JPanel createStoreOperations() {
+        JPanel page = pageBase("Gestão / Operação da loja", "Horários e ponto dos funcionários.",
+                "Configure os dias e horários de atendimento e registre entradas e saídas.");
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.setFont(new Font("SansSerif", Font.BOLD, 12));
+        tabs.addTab("Horário da loja", createStoreHoursPanel());
+        tabs.addTab("Ponto dos funcionários", createTimePunchPanel());
+        page.add(tabs, BorderLayout.CENTER);
+        return page;
+    }
+
+    private JPanel createStoreHoursPanel() {
+        JPanel card = whiteCard();
+        card.setLayout(new BorderLayout(0, 12));
+        card.add(sectionTitle("Funcionamento semanal", "Defina os dias e horários em que a loja atende."), BorderLayout.NORTH);
+        storeHoursModel = new DefaultTableModel(new Object[]{"Dia", "Situação", "Abertura", "Fechamento", "Dia da semana"}, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+        storeHoursTable = new JTable(storeHoursModel);
+        styleDataTable(storeHoursTable);
+        storeHoursTable.getColumnModel().getColumn(4).setMinWidth(0);
+        storeHoursTable.getColumnModel().getColumn(4).setMaxWidth(0);
+        storeHoursTable.getColumnModel().getColumn(4).setPreferredWidth(0);
+        card.add(new JScrollPane(storeHoursTable), BorderLayout.CENTER);
+
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        footer.setOpaque(false);
+        JButton edit = secondaryButton("Editar dia selecionado");
+        edit.addActionListener(e -> editSelectedStoreHours());
+        footer.add(edit);
+        card.add(footer, BorderLayout.SOUTH);
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setOpaque(false);
+        panel.setBorder(new EmptyBorder(12, 0, 0, 0));
+        panel.add(card, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel createTimePunchPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 12));
+        panel.setOpaque(false);
+        panel.setBorder(new EmptyBorder(12, 0, 0, 0));
+
+        JPanel punchCard = whiteCard();
+        punchCard.setLayout(new BorderLayout(0, 12));
+        punchCard.add(sectionTitle("Registrar ponto", "Use o mesmo nome do funcionário para registrar entrada e saída."), BorderLayout.NORTH);
+        JPanel form = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        form.setOpaque(false);
+        form.add(fieldLabel("Nome do funcionário"));
+        employeeNameField = new JTextField(22);
+        employeeNameField.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        employeeNameField.setPreferredSize(new Dimension(220, 36));
+        form.add(employeeNameField);
+        JButton entry = secondaryButton("Registrar entrada");
+        entry.addActionListener(e -> registerTimePunch(true));
+        JButton exit = secondaryButton("Registrar saída");
+        exit.addActionListener(e -> registerTimePunch(false));
+        form.add(entry);
+        form.add(exit);
+        punchCard.add(form, BorderLayout.CENTER);
+
+        JPanel historyCard = whiteCard();
+        historyCard.setLayout(new BorderLayout(0, 12));
+        historyCard.add(sectionTitle("Registros recentes", "Os registros de ponto são salvos com data e hora."), BorderLayout.NORTH);
+        timePunchModel = new DefaultTableModel(
+                new Object[]{"Funcionário", "Data", "Entrada", "Saída"}, 0) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+        JTable table = new JTable(timePunchModel);
+        styleDataTable(table);
+        historyCard.add(new JScrollPane(table), BorderLayout.CENTER);
+
+        panel.add(punchCard, BorderLayout.NORTH);
+        panel.add(historyCard, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void styleDataTable(JTable table) {
+        table.setRowHeight(32);
+        table.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        table.getTableHeader().setFont(new Font("SansSerif", Font.BOLD, 11));
+        table.getTableHeader().setBackground(new Color(240, 245, 242));
+        table.setGridColor(new Color(232, 238, 234));
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    }
+
+    private void editSelectedStoreHours() {
+        int selectedRow = storeHoursTable.getSelectedRow();
+        if (selectedRow < 0) {
+            JOptionPane.showMessageDialog(this, "Selecione um dia para editar.",
+                    "Nenhum dia selecionado", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int row = storeHoursTable.convertRowIndexToModel(selectedRow);
+        int day = ((Number) storeHoursModel.getValueAt(row, 4)).intValue();
+        boolean isOpen = "Aberta".equals(storeHoursModel.getValueAt(row, 1));
+        JCheckBox open = new JCheckBox("Loja aberta neste dia", isOpen);
+        JTextField opensAt = new JTextField((String) storeHoursModel.getValueAt(row, 2));
+        JTextField closesAt = new JTextField((String) storeHoursModel.getValueAt(row, 3));
+        JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
+        form.add(new JLabel("Dia"));
+        form.add(new JLabel(weekdayName(day)));
+        form.add(new JLabel("Funcionamento"));
+        form.add(open);
+        form.add(new JLabel("Abertura (HH:mm)"));
+        form.add(opensAt);
+        form.add(new JLabel("Fechamento (HH:mm)"));
+        form.add(closesAt);
+        int option = JOptionPane.showConfirmDialog(this, form, "Editar horário da loja",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (option != JOptionPane.OK_OPTION) {
+            return;
+        }
+        try {
+            LocalTime openingTime = LocalTime.parse(opensAt.getText().trim());
+            LocalTime closingTime = LocalTime.parse(closesAt.getText().trim());
+            if (open.isSelected() && !closingTime.isAfter(openingTime)) {
+                throw new IllegalArgumentException("O fechamento deve ser depois da abertura.");
+            }
+            storeOperationsDatabase.saveHours(user.id, day, open.isSelected(), openingTime, closingTime);
+            loadStoreHours();
+        } catch (java.time.format.DateTimeParseException ex) {
+            JOptionPane.showMessageDialog(this, "Informe os horários no formato HH:mm, por exemplo 09:00.",
+                    "Horário inválido", JOptionPane.WARNING_MESSAGE);
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Horário inválido", JOptionPane.WARNING_MESSAGE);
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível salvar o horário", ex);
+        }
+    }
+
+    private void loadStoreHours() {
+        try {
+            storeOperationsDatabase.ensureDefaultHours(user.id);
+            storeHoursModel.setRowCount(0);
+            for (StoreHours hours : storeOperationsDatabase.findHours(user.id)) {
+                storeHoursModel.addRow(new Object[]{weekdayName(hours.dayOfWeek),
+                        hours.open ? "Aberta" : "Fechada",
+                        hours.openingTime.format(DateTimeFormatter.ofPattern("HH:mm")),
+                        hours.closingTime.format(DateTimeFormatter.ofPattern("HH:mm")),
+                        hours.dayOfWeek});
+            }
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível carregar os horários", ex);
+        }
+    }
+
+    private String weekdayName(int day) {
+        String[] names = {"", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira",
+                "Sexta-feira", "Sábado", "Domingo"};
+        return names[day];
+    }
+
+    private void registerTimePunch(boolean entry) {
+        String employeeName = employeeNameField.getText().trim();
+        if (employeeName.isEmpty() || employeeName.length() > 80) {
+            JOptionPane.showMessageDialog(this, "Informe um nome de funcionário com até 80 caracteres.",
+                    "Nome inválido", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            boolean recorded = entry
+                    ? storeOperationsDatabase.clockIn(user.id, employeeName, LocalDateTime.now())
+                    : storeOperationsDatabase.clockOut(user.id, employeeName, LocalDateTime.now());
+            if (!recorded) {
+                JOptionPane.showMessageDialog(this, entry
+                                ? "Este funcionário já tem uma entrada sem saída registrada."
+                                : "Não há uma entrada sem saída para este funcionário.",
+                        "Ponto não registrado", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            loadTimePunches();
+            JOptionPane.showMessageDialog(this, entry
+                            ? "Entrada registrada com sucesso."
+                            : "Saída registrada com sucesso.",
+                    "Ponto registrado", JOptionPane.INFORMATION_MESSAGE);
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível registrar o ponto", ex);
+        }
+    }
+
+    private void loadTimePunches() {
+        try {
+            timePunchModel.setRowCount(0);
+            DateTimeFormatter dateFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+            DateTimeFormatter timeFormat = DateTimeFormatter.ofPattern("HH:mm");
+            for (TimePunch punch : storeOperationsDatabase.findTimePunches(user.id)) {
+                timePunchModel.addRow(new Object[]{punch.employeeName,
+                        punch.entryTime.toLocalDate().format(dateFormat),
+                        punch.entryTime.toLocalTime().format(timeFormat),
+                        punch.exitTime == null ? "Pendente" : punch.exitTime.toLocalTime().format(timeFormat)});
+            }
+        } catch (SQLException ex) {
+            showDatabaseError("não foi possível carregar os registros de ponto", ex);
         }
     }
 
@@ -1441,6 +1648,170 @@ public class BootloaderFinance extends JFrame {
                 }
             }
             return products;
+        }
+    }
+
+    private static class StoreHours {
+        final int dayOfWeek;
+        final boolean open;
+        final LocalTime openingTime;
+        final LocalTime closingTime;
+
+        StoreHours(int dayOfWeek, boolean open, LocalTime openingTime, LocalTime closingTime) {
+            this.dayOfWeek = dayOfWeek;
+            this.open = open;
+            this.openingTime = openingTime;
+            this.closingTime = closingTime;
+        }
+    }
+
+    private static class TimePunch {
+        final String employeeName;
+        final LocalDateTime entryTime;
+        final LocalDateTime exitTime;
+
+        TimePunch(String employeeName, LocalDateTime entryTime, LocalDateTime exitTime) {
+            this.employeeName = employeeName;
+            this.entryTime = entryTime;
+            this.exitTime = exitTime;
+        }
+    }
+
+    private static class StoreOperationsDatabase {
+        private static final String URL = "jdbc:sqlite:bootloader-finance.db";
+        private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+        private static final DateTimeFormatter DATE_TIME_FORMAT = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+        private SQLException initializationError;
+
+        StoreOperationsDatabase() {
+            try (Connection connection = DriverManager.getConnection(URL);
+                 Statement statement = connection.createStatement()) {
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS store_hours (" +
+                        "owner_user_id INTEGER NOT NULL, day_of_week INTEGER NOT NULL CHECK(day_of_week BETWEEN 1 AND 7), " +
+                        "is_open INTEGER NOT NULL CHECK(is_open IN (0, 1)), opening_time TEXT NOT NULL, " +
+                        "closing_time TEXT NOT NULL, PRIMARY KEY(owner_user_id, day_of_week))");
+                statement.executeUpdate("CREATE TABLE IF NOT EXISTS employee_time_punches (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, owner_user_id INTEGER NOT NULL, " +
+                        "employee_name TEXT NOT NULL, entry_time TEXT NOT NULL, exit_time TEXT)");
+                statement.executeUpdate("CREATE INDEX IF NOT EXISTS idx_time_punches_owner_entry " +
+                        "ON employee_time_punches(owner_user_id, entry_time)");
+                statement.executeUpdate("CREATE UNIQUE INDEX IF NOT EXISTS idx_time_punches_open_employee " +
+                        "ON employee_time_punches(owner_user_id, lower(employee_name)) WHERE exit_time IS NULL");
+            } catch (SQLException ex) {
+                initializationError = ex;
+            }
+        }
+
+        private Connection connect() throws SQLException {
+            if (initializationError != null) {
+                throw initializationError;
+            }
+            return DriverManager.getConnection(URL);
+        }
+
+        void ensureDefaultHours(long userId) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "INSERT OR IGNORE INTO store_hours " +
+                         "(owner_user_id, day_of_week, is_open, opening_time, closing_time) VALUES (?, ?, ?, ?, ?)")) {
+                for (int day = 1; day <= 7; day++) {
+                    boolean open = day <= 6;
+                    LocalTime opening = LocalTime.of(9, 0);
+                    LocalTime closing = day == 6 ? LocalTime.of(13, 0) : LocalTime.of(18, 0);
+                    statement.setLong(1, userId);
+                    statement.setInt(2, day);
+                    statement.setInt(3, open ? 1 : 0);
+                    statement.setString(4, opening.format(TIME_FORMAT));
+                    statement.setString(5, closing.format(TIME_FORMAT));
+                    statement.addBatch();
+                }
+                statement.executeBatch();
+            }
+        }
+
+        List<StoreHours> findHours(long userId) throws SQLException {
+            List<StoreHours> hours = new ArrayList<>();
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT day_of_week, is_open, opening_time, closing_time FROM store_hours " +
+                         "WHERE owner_user_id = ? ORDER BY day_of_week")) {
+                statement.setLong(1, userId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        hours.add(new StoreHours(rows.getInt("day_of_week"), rows.getInt("is_open") == 1,
+                                LocalTime.parse(rows.getString("opening_time")),
+                                LocalTime.parse(rows.getString("closing_time"))));
+                    }
+                }
+            }
+            return hours;
+        }
+
+        void saveHours(long userId, int day, boolean open, LocalTime opening, LocalTime closing) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "UPDATE store_hours SET is_open = ?, opening_time = ?, closing_time = ? " +
+                         "WHERE owner_user_id = ? AND day_of_week = ?")) {
+                statement.setInt(1, open ? 1 : 0);
+                statement.setString(2, opening.format(TIME_FORMAT));
+                statement.setString(3, closing.format(TIME_FORMAT));
+                statement.setLong(4, userId);
+                statement.setInt(5, day);
+                if (statement.executeUpdate() != 1) {
+                    throw new SQLException("O horário do dia selecionado não foi encontrado.");
+                }
+            }
+        }
+
+        boolean clockIn(long userId, String employeeName, LocalDateTime entryTime) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "INSERT INTO employee_time_punches (owner_user_id, employee_name, entry_time) " +
+                         "VALUES (?, ?, ?)")) {
+                statement.setLong(1, userId);
+                statement.setString(2, employeeName);
+                statement.setString(3, entryTime.format(DATE_TIME_FORMAT));
+                statement.executeUpdate();
+                return true;
+            } catch (SQLException ex) {
+                if (ex.getMessage() != null && ex.getMessage().contains("idx_time_punches_open_employee")) {
+                    return false;
+                }
+                throw ex;
+            }
+        }
+
+        boolean clockOut(long userId, String employeeName, LocalDateTime exitTime) throws SQLException {
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "UPDATE employee_time_punches SET exit_time = ? WHERE id = (" +
+                         "SELECT id FROM employee_time_punches WHERE owner_user_id = ? " +
+                         "AND employee_name = ? COLLATE NOCASE AND exit_time IS NULL " +
+                         "ORDER BY entry_time DESC, id DESC LIMIT 1)")) {
+                statement.setString(1, exitTime.format(DATE_TIME_FORMAT));
+                statement.setLong(2, userId);
+                statement.setString(3, employeeName);
+                return statement.executeUpdate() == 1;
+            }
+        }
+
+        List<TimePunch> findTimePunches(long userId) throws SQLException {
+            List<TimePunch> punches = new ArrayList<>();
+            try (Connection connection = connect();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT employee_name, entry_time, exit_time FROM employee_time_punches " +
+                         "WHERE owner_user_id = ? ORDER BY entry_time DESC, id DESC LIMIT 200")) {
+                statement.setLong(1, userId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        String exitTime = rows.getString("exit_time");
+                        punches.add(new TimePunch(rows.getString("employee_name"),
+                                LocalDateTime.parse(rows.getString("entry_time"), DATE_TIME_FORMAT),
+                                exitTime == null ? null : LocalDateTime.parse(exitTime, DATE_TIME_FORMAT)));
+                    }
+                }
+            }
+            return punches;
         }
     }
 

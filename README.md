@@ -31,6 +31,7 @@ java -cp target/classes br.com.bootloader.BootloaderFinance
 - Histórico de simulações separado por usuário.
 - Calculadora de impacto estimado de contratação e demissão, incluindo folha, encargos, ganhos mensais e custo pontual.
 - Gestão de estoque por conta: cadastro, edição e exclusão de produtos, entradas e saídas, estoque mínimo e resumo de unidades e valor.
+- Gestão dos horários semanais de funcionamento da loja e registro de ponto de entrada e saída dos funcionários.
 - Dashboard com saldo projetado, rentabilidade, prazo e juros acumulados.
 - Simulador com investimento inicial, aporte mensal, taxa mensal, prazo e inflação.
 - Cenários personalizado, conservador e otimista.
